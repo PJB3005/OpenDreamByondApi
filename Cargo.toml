@@ -1,0 +1,6 @@
+[workspace]
+members = ["trampoline"]
+resolver = "2"
+
+#[profile.dev]
+#panic = "abort"
