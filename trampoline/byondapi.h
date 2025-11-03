@@ -44,6 +44,8 @@
 #else
 #define DM_32BIT
 #endif
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define DM_64BIT
 #endif
 
 
