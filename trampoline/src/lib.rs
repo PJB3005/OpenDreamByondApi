@@ -27,14 +27,23 @@ const TYPE_NUMBER: u8 = 0x2A;
 const TYPE_POINTER: u8 = 0x3C;
 
 use api::{
-    u1c, u4c, ByondCallback, ByondValueData, ByondValueType, CByondPixLoc, CByondValue, CByondXYZ,
+    ByondCallback, ByondValueData, ByondValueType, CByondPixLoc, CByondValue, CByondXYZ, u1c, u4c,
 };
 use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 
 static TRAMPOLINES: OnceLock<Trampolines> = OnceLock::new();
 
-type ByondApiFunction = unsafe extern "C-unwind" fn(argc: u4c, argv: *const CByondValue) -> CByondValue;
+type ByondApiFunction =
+    unsafe extern "C-unwind" fn(argc: u4c, argv: *const CByondValue) -> CByondValue;
+
+impl Default for CByondValue {
+    fn default() -> Self {
+        // All zeroes is a valid bit pattern for CByondValue,
+        // it's equal to null.
+        unsafe { std::mem::zeroed() }
+    }
+}
 
 #[link(name = "trampoline_error_handler")]
 unsafe extern "C" {
@@ -53,7 +62,7 @@ unsafe extern "C-unwind" {
 macro_rules! trampolines {
     ( $( fn $name:ident ( $( $param:ident: $paramType:ty ),* ) $(-> $ret:ty )? );* $(;)? ) => {
         $(
-            #[no_mangle]
+            #[unsafe(no_mangle)]
             unsafe extern "C" fn $name( $( $param: $paramType, )* ) $(-> $ret )? {
                 return (TRAMPOLINES.get().unwrap().$name)($( $param, )*);
             }
@@ -69,83 +78,83 @@ macro_rules! trampolines {
     };
 }
 
-#[no_mangle]
-unsafe extern "C" fn OpenDream_Internal_Init(trampolines: *const Trampolines) {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn OpenDream_Internal_Init(trampolines: &Trampolines) {
     TRAMPOLINES
         .set(*trampolines)
         .map_err(|_| ())
         .expect("OpenDream_Internal_Init can only be called once!");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn OpenDream_Internal_CallExt(
     func: ByondApiFunction,
     argc: u4c,
     argv: *const CByondValue,
 ) -> CByondValue {
-    OpenDream_Internal_ErrorHandlerCallExt(func, argc, argv)
+    unsafe { OpenDream_Internal_ErrorHandlerCallExt(func, argc, argv) }
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_Clear(v: *mut CByondValue) {
-    *v = core::mem::zeroed();
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_Clear(v: &mut CByondValue) {
+    *v = CByondValue::default();
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_Type(v: *const CByondValue) -> u8 {
-    (*v).type_
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_Type(v: &CByondValue) -> u8 {
+    v.type_
 }
 
 //
 // ByondValue type checks
 //
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_IsNull(v: *const CByondValue) -> bool {
-    (*v).type_ == TYPE_NULL
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_IsNull(v: &CByondValue) -> bool {
+    v.type_ == TYPE_NULL
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_IsNum(v: *const CByondValue) -> bool {
-    (*v).type_ == TYPE_NUMBER
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_IsNum(v: &CByondValue) -> bool {
+    v.type_ == TYPE_NUMBER
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_IsStr(v: *const CByondValue) -> bool {
-    (*v).type_ == TYPE_STRING
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_IsStr(v: &CByondValue) -> bool {
+    v.type_ == TYPE_STRING
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_IsList(v: *const CByondValue) -> bool {
-    (*v).type_ == TYPE_LIST
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_IsList(v: &CByondValue) -> bool {
+    v.type_ == TYPE_LIST
 }
 
 //
 // ByondValue access
 //
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_GetNum(v: *const CByondValue) -> f32 {
-    match (*v).type_ {
-        TYPE_NUMBER => (*v).data.num,
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_GetNum(v: &CByondValue) -> f32 {
+    match v.type_ {
+        TYPE_NUMBER => unsafe { v.data.num },
         _ => 0.0,
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_GetRef(v: *const CByondValue) -> api::u4c {
-    match (*v).type_ {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_GetRef(v: &CByondValue) -> api::u4c {
+    match v.type_ {
         TYPE_TURF | TYPE_OBJ | TYPE_MOB | TYPE_AREA | TYPE_CLIENT | TYPE_STRING
         | TYPE_MOBTYPEPATH | TYPE_OBJTYPEPATH | TYPE_TURFTYPEPATH | TYPE_AREATYPEPATH
-        | TYPE_IMAGE | TYPE_WORLD | TYPE_LIST | TYPE_DATUMTYPEPATH | TYPE_DATUM | TYPE_POINTER => {
-            (*v).data.ref_
-        }
+        | TYPE_IMAGE | TYPE_WORLD | TYPE_LIST | TYPE_DATUMTYPEPATH | TYPE_DATUM | TYPE_POINTER => unsafe {
+            v.data.ref_
+        },
         _ => 0,
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn ByondValue_SetNum(v: *mut CByondValue, f: f32) {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_SetNum(v: &mut CByondValue, f: f32) {
     *v = CByondValue {
         type_: TYPE_NUMBER,
         junk1: 0,
@@ -162,18 +171,20 @@ unsafe extern "C" fn ByondValue_SetNum(v: *mut CByondValue, f: f32) {
  * @param str Null-terminated UTF-8 string
  * @see Byond_AddGetStrId()
  */
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn ByondValue_SetStr(v: *mut CByondValue, str: *const c_char) {
-    *v = CByondValue {
-        type_: TYPE_STRING,
-        junk1: 0,
-        junk2: 0,
-        junk3: 0,
-        data: ByondValueData {
-            ref_: Byond_AddGetStrId(str),
-        },
-    };
-    ByondValue_IncRef(v);
+    unsafe {
+        *v = CByondValue {
+            type_: TYPE_STRING,
+            junk1: 0,
+            junk2: 0,
+            junk3: 0,
+            data: ByondValueData {
+                ref_: Byond_AddGetStrId(str),
+            },
+        };
+        ByondValue_IncRef(v)
+    }
 }
 
 /** byondapi.h comment:
@@ -183,7 +194,7 @@ unsafe extern "C" fn ByondValue_SetStr(v: *mut CByondValue, str: *const c_char) 
  * @param strid 4-byte string ID
  * @see Byond_TestRef()
  */
-#[no_mangle]
+#[unsafe(no_mangle)]
 extern "C" fn ByondValue_SetStrId(v: &mut CByondValue, strid: u4c) {
     *v = CByondValue {
         type_: TYPE_STRING,
@@ -201,18 +212,18 @@ extern "C" fn ByondValue_SetStrId(v: &mut CByondValue, strid: u4c) {
  * @param ref 4-byte reference ID; for most types, an ID of NONE is invalid
  * @see Byond_TestRef()
  */
-#[no_mangle]
-unsafe extern "C" fn ByondValue_SetRef(v: *mut CByondValue, r#type: ByondValueType, r#ref: u4c) {
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ByondValue_SetRef(v: &mut CByondValue, r#type: ByondValueType, r#ref: u4c) {
     *v = CByondValue {
         type_: r#type,
         junk1: 0,
         junk2: 0,
         junk3: 0,
         data: ByondValueData { ref_: r#ref },
-    };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn Byond_CRASH(message: *const c_char) -> ! {
     unsafe {
         // TODO: Verify that we are indeed on the main thread when Byond_CRASH is called.
